@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Avatar Studio v0.2.0</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;background:#111;color:#eee;padding:16px}
+  h1{font-size:18px;margin:0 0 4px}
+  .sub{font-size:12px;color:#aaa;margin:0 0 12px;line-height:1.6}
+  .stage{position:relative;width:min(92vw,420px);aspect-ratio:1;margin:0 auto;background:#222
+    repeating-conic-gradient(#2a2a2a 0 25%,#1c1c1c 0 50%) 0 0/24px 24px;
+    border-radius:16px;overflow:hidden;touch-action:none}
+  .stage img{position:absolute;left:50%;top:50%;max-width:none;transform-origin:center;
+    transform:translate(-50%,-50%);will-change:transform;user-select:none;-webkit-user-drag:none}
+  .stage.circle img{clip-path:circle(50% at 50% 50%)}
+  .stage.circle{border-radius:50%}
+  .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:12px 0}
+  button{border:1px solid #444;background:#222;color:#eee;border-radius:999px;padding:8px 14px;font-size:13px}
+  button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
+  .ctl{max-width:420px;margin:0 auto 10px}
+  .ctl label{display:flex;justify-content:space-between;font-size:13px;color:#ccc}
+  .ctl input[type=range]{width:100%}
+  .ver{text-align:center;font-size:11px;color:#777;margin-top:14px}
+  .note{max-width:420px;margin:12px auto 0;font-size:12px;color:#aaa;line-height:1.7}
+</style>
+</head>
+<body>
+<h1>Avatar Studio <span style="color:#888">v0.2.0</span></h1>
+<p class="sub">アバター画像を読み込んで、角度・ズーム・位置をスライダーで調整してPNGで書き出すだけの試作版。AIに作り直させる往復（昨日は10回以上）を、ここで1回で決めるための道具。</p>
+
+
+<div id="updBanner" style="display:none;max-width:420px;margin:0 auto 12px;background:#0a84ff;color:#fff;border-radius:12px;padding:10px 14px;font-size:13px;text-align:center">
+  新しいバージョンがあります <button id="updBtn" style="background:#fff;color:#0a84ff;border:none;margin-left:8px;font-weight:600">更新する</button>
+</div>
+<div class="stage" id="stage">
+  <img id="img" alt="ここにアバター画像が表示されます" draggable="false">
+</div>
+
+<div class="row">
+  <label style="align-self:center;font-size:13px">画像: <input type="file" id="file" accept="image/*"></label>
+</div>
+
+<div class="row">
+  <button data-preset="reset">リセット</button>
+  <button data-preset="upper">上半身ズーム</button>
+  <button data-preset="tilt">ほんのり斜め</button>
+  <button data-preset="front">正面</button>
+  <button id="circleBtn">◯ 丸く切り抜き: OFF</button>
+</div>
+
+<div class="ctl"><label>ズーム <span id="v-zoom">1.00×</span></label>
+  <input type="range" id="zoom" min="0.5" max="3" step="0.01" value="1"></div>
+<div class="ctl"><label>回転（体の向き） <span id="v-rot">0°</span></label>
+  <input type="range" id="rot" min="-30" max="30" step="0.5" value="0"></div>
+<div class="ctl"><label>左右位置 <span id="v-x">0px</span></label>
+  <input type="range" id="x" min="-200" max="200" step="1" value="0"></div>
+<div class="ctl"><label>上下位置 <span id="v-y">0px</span></label>
+  <input type="range" id="y" min="-200" max="200" step="1" value="0"></div>
+<div class="ctl"><label>明るさ <span id="v-bri">100%</span></label>
+  <input type="range" id="bri" min="50" max="150" step="1" value="100"></div>
+<div class="ctl"><label>彩度 <span id="v-sat">100%</span></label>
+  <input type="range" id="sat" min="0" max="200" step="1" value="100"></div>
+
+<div class="row">
+  <button class="primary" id="export">PNGで書き出す（1024×1024）</button>
+  <button id="forceUpd">強制更新（キャッシュ全消し）</button>
+</div>
+
+<p class="note">できること：表示の枠取り（ズーム・角度・位置・丸切り抜き・明るさ／彩度）だけ。できないこと：ポーズや指の形を変えること、待機モーションや話すときの口の動きを止めること（あれはMuse側のアニメーションで、画像編集では止められないと12/8に確認済み）。ポーズまでスライダーで動かすには3Dモデル版（ステージ2）が要る。</p>
+<p class="ver">Avatar Studio v<span id="verLabel">0.2.0</span>（データは端末外に出ない）</p>
+
+<script>
+const img=document.getElementById('img'), stage=document.getElementById('stage');
+const $=id=>document.getElementById(id);
+const state={zoom:1,rot:0,x:0,y:0,bri:100,sat:100,circle:false};
+let imgLoaded=false, naturalW=0, naturalH=0;
+
+function apply(){
+  const s=state;
+  img.style.transform=`translate(calc(-50% + ${s.x}px), calc(-50% + ${s.y}px)) rotate(${s.rot}deg) scale(${s.zoom})`;
+  img.style.filter=`brightness(${s.bri}%) saturate(${s.sat}%)`;
+  $('v-zoom').textContent=s.zoom.toFixed(2)+'×';
+  $('v-rot').textContent=s.rot+'°';
+  $('v-x').textContent=s.x+'px';
+  $('v-y').textContent=s.y+'px';
+  $('v-bri').textContent=s.bri+'%';
+  $('v-sat').textContent=s.sat+'%';
+  stage.classList.toggle('circle',s.circle);
+  $('circleBtn').textContent='◯ 丸く切り抜き: '+(s.circle?'ON':'OFF');
+}
+function bind(id,key,parse){
+  $(id).addEventListener('input',e=>{state[key]=parse?parse(e.target.value):+e.target.value;apply();});
+}
+bind('zoom','zoom');bind('rot','rot');bind('x','x');bind('y','y');bind('bri','bri');bind('sat','sat');
+function setState(p){Object.assign(state,p);
+  $('zoom').value=state.zoom;$('rot').value=state.rot;$('x').value=state.x;$('y').value=state.y;
+  $('bri').value=state.bri;$('sat').value=state.sat;apply();}
+document.querySelectorAll('[data-preset]').forEach(b=>b.addEventListener('click',()=>{
+  const p=b.dataset.preset;
+  if(p==='reset')setState({zoom:1,rot:0,x:0,y:0,bri:100,sat:100,circle:false});
+  if(p==='upper')setState({zoom:1.6,rot:0,x:0,y:60,bri:100,sat:100});
+  if(p==='tilt')setState({zoom:1.1,rot:-3,x:0,y:0,bri:100,sat:100});
+  if(p==='front')setState({zoom:1,rot:0,x:0,y:0,bri:100,sat:100});
+}));
+$('circleBtn').addEventListener('click',()=>{state.circle=!state.circle;apply();});
+
+// ドラッグで位置調整
+let drag=null;
+stage.addEventListener('pointerdown',e=>{drag={x:e.clientX-state.x,y:e.clientY-state.y};stage.setPointerCapture(e.pointerId);});
+stage.addEventListener('pointermove',e=>{if(!drag)return;state.x=Math.round(e.clientX-drag.x);state.y=Math.round(e.clientY-drag.y);
+  $('x').value=state.x;$('y').value=state.y;apply();});
+stage.addEventListener('pointerup',()=>drag=null);
+
+$('file').addEventListener('change',e=>{
+  const f=e.target.files[0];if(!f)return;
+  const url=URL.createObjectURL(f);
+  const test=new Image();
+  test.onload=()=>{naturalW=test.naturalWidth;naturalH=test.naturalHeight;img.src=url;imgLoaded=true;
+    img.style.width=Math.min(420,naturalW)+'px';apply();};
+  test.src=url;
+});
+
+$('export').addEventListener('click',()=>{
+  if(!imgLoaded){alert('まずアバター画像を選んでください');return;}
+  const S=1024,c=document.createElement('canvas');c.width=S;c.height=S;
+  const ctx=c.getContext('2d');
+  const base=Math.max(S/naturalW,S/naturalH)*state.zoom; // cover + zoom
+  ctx.translate(S/2+state.x*(S/420),S/2+state.y*(S/420));
+  ctx.rotate(state.rot*Math.PI/180);
+  try{ctx.filter=`brightness(${state.bri}%) saturate(${state.sat}%)`;}catch(e){}
+  if(state.circle){ctx.beginPath();ctx.arc(0,0,S/2,0,Math.PI*2);ctx.clip();}
+  ctx.drawImage(img,-naturalW*base/2,-naturalH*base/2,naturalW*base,naturalH*base);
+  const a=document.createElement('a');a.download='avatar-studio.png';a.href=c.toDataURL('image/png');a.click();
+});
+apply();
+</script>
+
+<script>
+const APP_VERSION='0.2.0';
+async function checkUpdate(){
+  try{
+    const r=await fetch('version.json',{cache:'no-store'});
+    if(!r.ok)return;
+    const j=await r.json();
+    if(j.version && j.version!==APP_VERSION){
+      document.getElementById('updBanner').style.display='block';
+    }
+  }catch(e){}
+}
+async function forceUpdate(){
+  try{
+    if('serviceWorker' in navigator){const rs=await navigator.serviceWorker.getRegistrations();for(const r of rs)await r.unregister();}
+    if('caches' in window){const ks=await caches.keys();for(const k of ks)await caches.delete(k);}
+  }catch(e){}
+  const u=new URL(location.href);u.searchParams.set('v',Date.now());location.replace(u.toString());
+}
+document.getElementById('updBtn').addEventListener('click',forceUpdate);
+document.getElementById('forceUpd').addEventListener('click',forceUpdate);
+checkUpdate();
+setInterval(checkUpdate,20*60*1000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate();});
+</script>
+</body>
+</html>
